@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UAV 巡检指挥中心 - 游戏化决策系统</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <!-- 引入 Chart.js 用于展示评分详情 -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <!-- 顶部状态栏 -->
+    <header class="header">
+        <div class="logo">
+            <h1>无人机巡检游戏</h1>
+        </div>
+        <div class="header-stats">
+            <div class="stat-pill">
+                <span class="label">总评分</span>
+                <span class="value" id="total-score">0.00</span>
+            </div>
+            <div class="stat-pill" id="power-pill">
+                <span class="label">剩余电量</span>
+                <span class="value" id="power">100.0%</span>
+            </div>
+            <div class="stat-pill" id="time-pill">
+                <span class="label">剩余时间</span>
+                <span class="value" id="time">100.0%</span>
+            </div>
+            <div class="stat-pill" id="wind-pill">
+                <span class="label">🌬️ 当前风速</span>
+                <span class="value" id="wind-speed">8m/s</span>
+            </div>
+            <div class="stat-pill">
+                <span class="label">已完成</span>
+                <span class="value" id="done">0/{{ tasks|length }}</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- 游戏控制按钮 -->
+    <div class="game-controls" style="position: fixed; top: 70px; left: 10px; z-index: 100; display: flex; gap: 10px; background: rgba(0,0,0,0.6); padding: 8px 12px; border-radius: 8px;">
+        <button id="undoBtn" class="ctrl-btn" style="background:#2c3e50; color:white; border:none; padding:6px 12px; border-radius:6px; cursor:pointer;">↩️ 撤销</button>
+        <button id="clearBtn" class="ctrl-btn" style="background:#e67e22; color:white; border:none; padding:6px 12px; border-radius:6px; cursor:pointer;">🗑️ 清除操作</button>
+        <button id="regenerateBtn" class="ctrl-btn" style="background:#c0392b; color:white; border:none; padding:6px 12px; border-radius:6px; cursor:pointer;">🔄 重新生成</button>
+    </div>
+
+    <!-- 主容器 -->
+    <main class="main-container">
+        <!-- 左侧：巡检地图 -->
+        <section class="map-section">
+            <canvas id="map-canvas"></canvas>
+        </section>
+
+        <!-- 右侧：控制面板 -->
+        <aside class="control-panel">
+            <!-- 任务详情卡片 -->
+            <div class="card" id="task-card">
+                <h3><i class="icon-target"></i> 当前选中信息</h3>
+                <div class="task-detail" id="task-info">
+                    请在地图上点击电塔或导线查看信息
+                </div>
+            </div>
+
+            <!-- 档位设置卡片 -->
+            <div class="card">
+                <h3><i class="icon-settings"></i> 飞行参数配置</h3>
+                
+                <p style="font-size: 0.8rem; color: var(--text-dim); margin-bottom: 8px;">速度档位 (Speed)</p>
+        <div class="btn-group" id="speed-group">
+            <button class="btn-option active" data-speed="低速" data-power-factor="1.0">低速(5m/s)</button>
+            <button class="btn-option" data-speed="中速" data-power-factor="2.5">中速(10m/s)</button>
+            <button class="btn-option" data-speed="高速" data-power-factor="4.0">高速(15m/s)</button>
+        </div>
+        
+        <p style="font-size: 0.8rem; color: var(--text-dim); margin-bottom: 8px;">高度档位 (Altitude)</p>
+        <div class="btn-group" id="height-group">
+            <button class="btn-option" data-height="基础档" data-power-factor="1.0">基础档(20m)</button>
+            <button class="btn-option active" data-height="安全档" data-power-factor="1.05">安全档(25m)</button>
+            <button class="btn-option" data-height="最优档" data-power-factor="1.10">最优档(30m)</button>
+        </div>
+
+                <div class="action-btns">
+                    <button class="btn-main btn-exec" id="exec-btn" disabled>
+                        <span>执行巡检任务</span>
+                    </button>
+                    <button class="btn-main btn-optimal" id="optimal-btn">
+                        <span>查看 COPT 最优解</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 评分分析卡片 -->
+            <div class="card" id="score-card" style="display: none;">
+                <h3><i class="icon-chart"></i> 任务评分分析</h3>
+                <div id="score-info" style="font-size: 0.9rem; margin-bottom: 10px;"></div>
+                <canvas id="scoreChart" width="300" height="200"></canvas>
+            </div>
+        </aside>
+
+        <!-- 底部：实时反馈区 -->
+        <footer class="bottom-section">
+            <div class="result-item">
+                <span class="result-label">最新动态:</span>
+                <span class="result-value" id="status-msg">系统就绪，等待指令...</span>
+            </div>
+            <div class="result-item" id="last-step-info" style="display: none;">
+                <span class="result-label">上步评分:</span>
+                <span class="result-value" id="last-score">0.00</span>
+            </div>
+        </footer>
+    </main>
+
+    <!-- COPT 最优解弹窗 -->
+    <div class="modal" id="optimal-modal">
+        <div class="modal-content">
+            <span class="close-modal">&times;</span>
+            <h2 style="color: var(--primary-blue); margin-bottom: 20px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
+                📊 COPT 全局最优决策方案
+            </h2>
+            <div id="optimal-content" style="line-height: 1.8; font-size: 0.95rem;">
+                正在计算最优路径...
+            </div>
+        </div>
+    </div>
+
+    <!-- 新手教程遮罩 -->
+    <div class="tutorial-overlay" id="tutorial">
+        <div class="tutorial-card">
+            <h2>欢迎来到 UAV 巡检指挥中心</h2>
+            <p>
+                您将扮演一名无人机操作员，目标是在电量和时间约束下完成尽可能多的高质量巡检任务。<br><br>
+                <b>新功能说明:</b><br>
+                - <b>电塔</b>: 蓝色圆形，显示塔高和安全距离<br>
+                - <b>高压线</b>: 黄色线条，显示弧垂高度和安全距离<br>
+                - <b>阻断区</b>: 红色虚线，禁止直接飞越<br><br>
+                <b>操作步骤:</b><br>
+                1. 在左侧地图中点击电塔选择任务，查看电塔高度、安全距离信息。<br>
+                2. 在右侧选择速度档与高度档：速度越高越快但越耗电，高度越高越安全。<br>
+                3. 点击“执行巡检任务”，系统会从当前位置绘制飞行轨迹并结算本步评分。<br>
+                4. 注意：半程后风速会从 8m/s 增加到 15m/s！<br>
+                5. 点击“查看 COPT 最优解”可查看AI给出的全局最优任务顺序与参数方案。<br><br>
+                <b>评分说明:</b><br>
+                - 综合评分 S 由效率 (Eff)、安全 (Saf)、弹性 (Res) 共同决定。<br>
+                - 飞行高度低于电塔或导线安全距离会扣分，低于设施高度会失败！
+            </p>
+            <button class="btn-main btn-exec" onclick="closeTutorial()">开始任务</button>
+        </div>
+    </div>
+
+    <!-- 全局数据注入 -->
+    <script>
+        let tasks = {{ tasks|tojson }};
+        const fixedParams = {{ fixed|tojson }};
+        let powerEdges = {{ power_edges|tojson if power_edges else '[]' }};
+        let blockedArc = {{ blocked_arc|tojson if blocked_arc else 'null' }};
+        let noFlyPolygon = {{ no_fly_polygon|tojson if no_fly_polygon else 'null' }};
+    </script>
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>
